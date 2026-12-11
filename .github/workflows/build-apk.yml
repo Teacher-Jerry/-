@@ -15,18 +15,66 @@ jobs:
       - name: Unzip App Project
         run: |
           python3 - << 'PY'
-          import os, glob, shutil, zipfile
+          import os, glob, json, shutil, zipfile
           zips = glob.glob('*.zip')
           assert zips, "No zip file found!"
+          extract_dir = '_unzipped'
+          os.makedirs(extract_dir, exist_ok=True)
           with zipfile.ZipFile(zips[0], 'r') as zf:
-              zf.extractall('.')
-          root = '极夜对抗_独立APP工程'
-          if os.path.isdir(root):
-              for name in os.listdir(root):
+              zf.extractall(extract_dir)
+
+          pkg_root = None
+          for root, dirs, files in os.walk(extract_dir):
+              if 'package.json' in files and os.path.isdir(os.path.join(root, 'www')):
+                  pkg_root = root
+                  break
+
+          if pkg_root:
+              for name in os.listdir(pkg_root):
                   dst = os.path.join('.', name)
                   if os.path.exists(dst):
                       shutil.rmtree(dst) if os.path.isdir(dst) else os.remove(dst)
-                  shutil.move(os.path.join(root, name), dst)
+                  shutil.move(os.path.join(pkg_root, name), dst)
+          else:
+              html_root = None
+              html_file = None
+              for root, dirs, files in os.walk(extract_dir):
+                  for candidate in ['index.html', '黑暗对决_可直接游玩版.html', '黑暗对决_完整游戏.html']:
+                      if candidate in files:
+                          html_root = root
+                          html_file = candidate
+                          break
+                  if html_root:
+                      break
+              assert html_root, "Could not find package.json or HTML inside zip!"
+              os.makedirs('www', exist_ok=True)
+              for name in os.listdir(html_root):
+                  if name == html_file:
+                      shutil.copyfile(os.path.join(html_root, name), 'www/index.html')
+                  else:
+                      src_p = os.path.join(html_root, name)
+                      dst_p = os.path.join('www', name)
+                      if os.path.isdir(src_p):
+                          shutil.copytree(src_p, dst_p, dirs_exist_ok=True)
+                      else:
+                          shutil.copyfile(src_p, dst_p)
+              with open('package.json', 'w', encoding='utf-8') as f:
+                  json.dump({
+                      "name": "jiyeduikang-app",
+                      "version": "1.0.0",
+                      "private": True,
+                      "dependencies": {"@capacitor/core": "^6.1.2", "@capacitor/android": "^6.1.2"},
+                      "devDependencies": {"@capacitor/cli": "^6.1.2"}
+                  }, f, indent=2)
+              with open('capacitor.config.json', 'w', encoding='utf-8') as f:
+                  json.dump({
+                      "appId": "com.jiyeduikang.game",
+                      "appName": "极夜对抗",
+                      "webDir": "www",
+                      "server": {"androidScheme": "https"},
+                      "android": {"allowMixedContent": True}
+                  }, f, ensure_ascii=False, indent=2)
+          shutil.rmtree(extract_dir, ignore_errors=True)
           PY
 
       - name: Setup Node.js
@@ -60,6 +108,8 @@ jobs:
           sizes = {'mipmap-mdpi': 48, 'mipmap-hdpi': 72, 'mipmap-xhdpi': 96, 'mipmap-xxhdpi': 144, 'mipmap-xxxhdpi': 192}
           for folder, sz in sizes.items():
               src = f'www/icons/icon-{sz}.png'
+              if not os.path.isfile(src):
+                  src = 'www/icon-512.png'
               d = f'android/app/src/main/res/{folder}'
               if os.path.isfile(src) and os.path.isdir(d):
                   for name in ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png']:
