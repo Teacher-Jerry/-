@@ -25,12 +25,21 @@ jobs:
 
       - name: Prepare Project & Install Capacitor
         run: |
+          for z in *.zip; do
+            [ -f "$z" ] && unzip -qo "$z"
+          done
           if [ ! -f "package.json" ] && [ -f "极夜对决_手机云打包APK工程/package.json" ]; then
             cp -rn "极夜对决_手机云打包APK工程/." .
           fi
-          if [ ! -f "www/index.html" ] && [ -f "index.html" ]; then
+          if [ ! -f "www/index.html" ]; then
             mkdir -p www
-            mv index.html www/index.html
+            if [ -f "极夜对决.html" ]; then
+              mv "极夜对决.html" www/index.html
+            elif [ -f "极夜对决_可直接游玩版.html" ]; then
+              mv "极夜对决_可直接游玩版.html" www/index.html
+            elif [ -f "index.html" ]; then
+              mv index.html www/index.html
+            fi
           fi
           if [ ! -f "package.json" ]; then
             cat > package.json << 'PKG'
