@@ -15,7 +15,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -23,8 +23,42 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Install Capacitor & Add Android
+      - name: Prepare Project & Install Capacitor
         run: |
+          if [ ! -f "package.json" ] && [ -f "极夜对决_手机云打包APK工程/package.json" ]; then
+            cp -rn "极夜对决_手机云打包APK工程/." .
+          fi
+          if [ ! -f "www/index.html" ] && [ -f "index.html" ]; then
+            mkdir -p www
+            mv index.html www/index.html
+          fi
+          if [ ! -f "package.json" ]; then
+            cat > package.json << 'PKG'
+          {
+            "name": "jiyeduijue-app",
+            "version": "1.0.0",
+            "private": true,
+            "dependencies": {
+              "@capacitor/core": "^6.1.2",
+              "@capacitor/android": "^6.1.2"
+            },
+            "devDependencies": {
+              "@capacitor/cli": "^6.1.2"
+            }
+          }
+          PKG
+          fi
+          if [ ! -f "capacitor.config.json" ]; then
+            cat > capacitor.config.json << 'CAP'
+          {
+            "appId": "com.jiyeduijue.game",
+            "appName": "极夜对决",
+            "webDir": "www",
+            "server": { "androidScheme": "https" },
+            "android": { "allowMixedContent": true }
+          }
+          CAP
+          fi
           npm install
           npx cap add android
 
@@ -35,7 +69,6 @@ jobs:
           import os, glob
           from PIL import Image
 
-          # 1. 锁定横屏
           mf = 'android/app/src/main/AndroidManifest.xml'
           with open(mf, 'r', encoding='utf-8') as f:
               txt = f.read()
@@ -44,69 +77,60 @@ jobs:
           with open(mf, 'w', encoding='utf-8') as f:
               f.write(txt)
 
-          # 2. 注入原生 MainActivity.java 强制沉浸式全屏与挖孔屏适配（解决 Android 11+ / OPPO 状态栏与白边）
           ma_list = glob.glob('android/app/src/main/java/**/MainActivity.java', recursive=True)
           if ma_list:
               ma_path = ma_list[0]
               with open(ma_path, 'r', encoding='utf-8') as f:
                   orig = f.read()
               pkg_line = [l for l in orig.splitlines() if l.strip().startswith('package ')][0]
-              new_java = f"""{pkg_line}
-
-          import android.os.Build;
-          import android.os.Bundle;
-          import android.view.View;
-          import android.view.WindowInsets;
-          import android.view.WindowInsetsController;
-          import android.view.WindowManager;
-          import com.getcapacitor.BridgeActivity;
-
-          public class MainActivity extends BridgeActivity {{
-              @Override
-              protected void onCreate(Bundle savedInstanceState) {{
-                  super.onCreate(savedInstanceState);
-                  applyImmersiveFullscreen();
-              }}
-
-              @Override
-              public void onWindowFocusChanged(boolean hasFocus) {{
-                  super.onWindowFocusChanged(hasFocus);
-                  if (hasFocus) {{
-                      applyImmersiveFullscreen();
-                  }}
-              }}
-
-              private void applyImmersiveFullscreen() {{
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {{
-                      WindowManager.LayoutParams lp = getWindow().getAttributes();
-                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                      getWindow().setAttributes(lp);
-                  }}
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {{
-                      getWindow().setDecorFitsSystemWindows(false);
-                      WindowInsetsController controller = getWindow().getInsetsController();
-                      if (controller != null) {{
-                          controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                          controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                      }}
-                  }} else {{
-                      getWindow().getDecorView().setSystemUiVisibility(
-                          View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                          | View.SYSTEM_UI_FLAG_FULLSCREEN
-                          | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                          | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                          | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                          | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                      );
-                  }}
-              }}
-          }}
-          """
-              import textwrap
+              lines = [
+                  pkg_line,
+                  "",
+                  "import android.os.Build;",
+                  "import android.os.Bundle;",
+                  "import android.view.View;",
+                  "import android.view.WindowInsets;",
+                  "import android.view.WindowInsetsController;",
+                  "import android.view.WindowManager;",
+                  "import com.getcapacitor.BridgeActivity;",
+                  "",
+                  "public class MainActivity extends BridgeActivity {",
+                  "    @Override",
+                  "    protected void onCreate(Bundle savedInstanceState) {",
+                  "        super.onCreate(savedInstanceState);",
+                  "        applyImmersiveFullscreen();",
+                  "    }",
+                  "    @Override",
+                  "    public void onWindowFocusChanged(boolean hasFocus) {",
+                  "        super.onWindowFocusChanged(hasFocus);",
+                  "        if (hasFocus) { applyImmersiveFullscreen(); }",
+                  "    }",
+                  "    private void applyImmersiveFullscreen() {",
+                  "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {",
+                  "            WindowManager.LayoutParams lp = getWindow().getAttributes();",
+                  "            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;",
+                  "            getWindow().setAttributes(lp);",
+                  "        }",
+                  "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {",
+                  "            getWindow().setDecorFitsSystemWindows(false);",
+                  "            WindowInsetsController c = getWindow().getInsetsController();",
+                  "            if (c != null) {",
+                  "                c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());",
+                  "                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);",
+                  "            }",
+                  "        } else {",
+                  "            getWindow().getDecorView().setSystemUiVisibility(",
+                  "                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN",
+                  "                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE",
+                  "                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION",
+                  "            );",
+                  "        }",
+                  "    }",
+                  "}",
+              ]
               with open(ma_path, 'w', encoding='utf-8') as f:
-                  f.write(textwrap.dedent(new_java))
+                  f.write("\n".join(lines) + "\n")
 
-          # 3. 替换应用主图标
           if os.path.exists('www/icon-512.png'):
               src = Image.open('www/icon-512.png').convert('RGBA')
               sizes = {'mipmap-mdpi': 48, 'mipmap-hdpi': 72, 'mipmap-xhdpi': 96, 'mipmap-xxhdpi': 144, 'mipmap-xxxhdpi': 192}
