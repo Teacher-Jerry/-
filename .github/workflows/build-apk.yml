@@ -105,6 +105,16 @@ jobs:
           with open(mf, 'w', encoding='utf-8') as f:
               f.write(txt)
 
+          st = 'android/app/src/main/res/values/styles.xml'
+          if os.path.isfile(st):
+              with open(st, 'r', encoding='utf-8') as f:
+                  s = f.read()
+              extra = '<item name="android:windowFullscreen">true</item>\n        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>'
+              if 'windowFullscreen' not in s:
+                  s = s.replace('</style>', f'    {extra}\n    </style>', 1)
+              with open(st, 'w', encoding='utf-8') as f:
+                  f.write(s)
+
           sizes = {'mipmap-mdpi': 48, 'mipmap-hdpi': 72, 'mipmap-xhdpi': 96, 'mipmap-xxhdpi': 144, 'mipmap-xxxhdpi': 192}
           for folder, sz in sizes.items():
               src = f'www/icons/icon-{sz}.png'
