@@ -39,6 +39,33 @@ jobs:
         with:
           gradle-version: '8.4'
 
+      - name: Prepare fixed signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+              echo "ERROR: Missing one of KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD secrets!"
+              exit 1
+            fi
+            python3 - << 'PY'
+          import os, base64
+          data = "".join(os.environ["KEYSTORE_BASE64"].split())
+          with open("/tmp/jiyeduijue-release.jks", "wb") as f:
+              f.write(base64.b64decode(data))
+          PY
+            echo "RELEASE_STORE_FILE=/tmp/jiyeduijue-release.jks" >> "$GITHUB_ENV"
+            echo "RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Using FIXED release keystore for permanent overwrite updates."
+          else
+            echo "WARNING: KEYSTORE_BASE64 secret not set, falling back to ephemeral debug keystore."
+          fi
+
       - name: Build Release APK
         run: |
           PROJ_DIR="$(dirname "$(find . -maxdepth 3 -name settings.gradle | head -n 1)")"
@@ -52,6 +79,10 @@ jobs:
             "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" || true
           fi
           gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Cleanup keystore
+        if: always()
+        run: rm -f /tmp/jiyeduijue-release.jks
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
