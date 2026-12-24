@@ -12,12 +12,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: 解压安卓工程并覆盖最新 v1.12 游戏资源
+      - name: 解压安卓工程并强制覆盖最新 v1.12 游戏资源
         run: |
           python3 - << 'PY'
           import os, glob, shutil, zipfile, re
 
-          # 1. 先解压包含 settings.gradle 的安卓工程 zip
+          # 1. 找到并解压老安卓工程 zip（含 settings.gradle）
           if not glob.glob("**/settings.gradle", recursive=True):
               for z in sorted(glob.glob("*.zip")):
                   if "APP专用包" in z:
@@ -33,37 +33,60 @@ jobs:
           proj_dir = os.path.dirname(found[0]) or "."
           print("Found Android project:", proj_dir)
 
-          # 2. 找到工程里现有的 index.html 所在目录（通常是 app/src/main/assets 或 www）
-          htmls = [p for p in glob.glob(os.path.join(proj_dir, "**", "index.html"), recursive=True) if "/build/" not in p]
-          if htmls:
-              web_dir = os.path.dirname(htmls[0])
-          else:
-              web_dir = os.path.join(proj_dir, "app", "src", "main", "assets")
-          os.makedirs(web_dir, exist_ok=True)
-          print("Target web assets dir:", web_dir)
+          # 2. 找到 v1.12 APP 专用包（找不到就报错，绝不静默打旧版！）
+          app_zips = sorted(glob.glob("**/*APP专用包*.zip", recursive=True))
+          if not app_zips:
+              print("ERROR: 未找到 *APP专用包*.zip！当前所有 zip：", glob.glob("**/*.zip", recursive=True))
+              raise SystemExit(1)
+          az = app_zips[-1]
+          print("Using v1.12 game zip:", az)
 
-          # 3. 用 极夜对决_v1.12_APP专用包.zip 覆盖网页资源、新图标与 manifest
-          app_zips = sorted(glob.glob("*APP专用包*.zip"))
-          if app_zips:
-              az = app_zips[-1]
-              print("Overlaying game assets from:", az)
-              stage = "/tmp/game_v112"
-              if os.path.exists(stage):
-                  shutil.rmtree(stage)
-              with zipfile.ZipFile(az, "r") as zf:
-                  zf.extractall(stage)
-              # 清理旧 assets 并拷入新资源
+          stage = "/tmp/game_v112"
+          if os.path.exists(stage):
+              shutil.rmtree(stage)
+          with zipfile.ZipFile(az, "r") as zf:
+              zf.extractall(stage)
+
+          # 3. 收集所有需要覆盖的网页目录（含老工程所有 *.html 与 MainActivity loadUrl 目标）
+          target_dirs = set()
+          for p in glob.glob(os.path.join(proj_dir, "**", "*.html"), recursive=True):
+              if "/build/" in p or "/.git/" in p:
+                  continue
+              target_dirs.add(os.path.dirname(p))
+              print("Existing HTML found:", p)
+
+          target_html_names = set(["index.html"])
+          for mf in glob.glob(os.path.join(proj_dir, "**", "MainActivity.*"), recursive=True):
+              try:
+                  mtxt = open(mf, "r", encoding="utf-8", errors="ignore").read()
+                  for m in re.findall(r'android_asset/([^\s"\'?#]+\.html)', mtxt):
+                      rel = m.strip("/")
+                      full = os.path.join(proj_dir, "app", "src", "main", "assets", rel)
+                      target_dirs.add(os.path.dirname(full))
+                      target_html_names.add(os.path.basename(full))
+                      print("MainActivity loads:", rel)
+              except Exception:
+                  pass
+
+          if not target_dirs:
+              target_dirs.add(os.path.join(proj_dir, "app", "src", "main", "assets"))
+
+          # 4. 全部覆盖为 v1.12 资源，确保绝不漏掉任何一个入口
+          for web_dir in sorted(target_dirs):
+              os.makedirs(web_dir, exist_ok=True)
               old_assets = os.path.join(web_dir, "assets")
               if os.path.exists(old_assets):
                   shutil.rmtree(old_assets)
               shutil.copytree(os.path.join(stage, "assets"), old_assets)
-              for fn in ["index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png"]:
+              for hname in target_html_names:
+                  shutil.copy2(os.path.join(stage, "index.html"), os.path.join(web_dir, hname))
+              for fn in ["manifest.webmanifest", "icon-192.png", "icon-512.png"]:
                   src = os.path.join(stage, fn)
                   if os.path.exists(src):
                       shutil.copy2(src, os.path.join(web_dir, fn))
-              print("Game assets updated to v1.12!")
+              print("OVERWROTE v1.12 assets ->", web_dir, "htmls:", sorted(target_html_names))
 
-          # 4. 自动把 app/build.gradle 的 versionName 升到 1.12、versionCode + 1（保持包名不变以支持覆盖安装）
+          # 5. 更新版本号为 1.12（保留原包名以覆盖安装）
           for bg in glob.glob(os.path.join(proj_dir, "**", "build.gradle"), recursive=True):
               with open(bg, "r", encoding="utf-8") as f:
                   txt = f.read()
