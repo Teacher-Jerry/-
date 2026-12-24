@@ -12,19 +12,68 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: 安全解压项目 (UTF-8)
+      - name: 解压安卓工程并覆盖最新 v1.12 游戏资源
         run: |
           python3 - << 'PY'
-          import os, glob, zipfile
+          import os, glob, shutil, zipfile, re
+
+          # 1. 先解压包含 settings.gradle 的安卓工程 zip
           if not glob.glob("**/settings.gradle", recursive=True):
               for z in sorted(glob.glob("*.zip")):
-                  print("Extracting:", z)
+                  if "APP专用包" in z:
+                      continue
+                  print("Extracting Android project:", z)
                   with zipfile.ZipFile(z, "r") as zf:
                       zf.extractall(".")
-              found = sorted(glob.glob("**/settings.gradle", recursive=True))
-              if not found:
-                  print("Root files:", os.listdir("."))
-                  raise SystemExit(1)
+          found = sorted(glob.glob("**/settings.gradle", recursive=True))
+          if not found:
+              print("ERROR: 未找到 settings.gradle，根目录文件：", os.listdir("."))
+              raise SystemExit(1)
+
+          proj_dir = os.path.dirname(found[0]) or "."
+          print("Found Android project:", proj_dir)
+
+          # 2. 找到工程里现有的 index.html 所在目录（通常是 app/src/main/assets 或 www）
+          htmls = [p for p in glob.glob(os.path.join(proj_dir, "**", "index.html"), recursive=True) if "/build/" not in p]
+          if htmls:
+              web_dir = os.path.dirname(htmls[0])
+          else:
+              web_dir = os.path.join(proj_dir, "app", "src", "main", "assets")
+          os.makedirs(web_dir, exist_ok=True)
+          print("Target web assets dir:", web_dir)
+
+          # 3. 用 极夜对决_v1.12_APP专用包.zip 覆盖网页资源、新图标与 manifest
+          app_zips = sorted(glob.glob("*APP专用包*.zip"))
+          if app_zips:
+              az = app_zips[-1]
+              print("Overlaying game assets from:", az)
+              stage = "/tmp/game_v112"
+              if os.path.exists(stage):
+                  shutil.rmtree(stage)
+              with zipfile.ZipFile(az, "r") as zf:
+                  zf.extractall(stage)
+              # 清理旧 assets 并拷入新资源
+              old_assets = os.path.join(web_dir, "assets")
+              if os.path.exists(old_assets):
+                  shutil.rmtree(old_assets)
+              shutil.copytree(os.path.join(stage, "assets"), old_assets)
+              for fn in ["index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png"]:
+                  src = os.path.join(stage, fn)
+                  if os.path.exists(src):
+                      shutil.copy2(src, os.path.join(web_dir, fn))
+              print("Game assets updated to v1.12!")
+
+          # 4. 自动把 app/build.gradle 的 versionName 升到 1.12、versionCode + 1（保持包名不变以支持覆盖安装）
+          for bg in glob.glob(os.path.join(proj_dir, "**", "build.gradle"), recursive=True):
+              with open(bg, "r", encoding="utf-8") as f:
+                  txt = f.read()
+              if "versionCode" in txt and "versionName" in txt:
+                  new_txt = re.sub(r'(versionCode\s+)(\d+)', lambda m: m.group(1) + str(max(12, int(m.group(2)) + 1)), txt, count=1)
+                  new_txt = re.sub(r'(versionName\s+["\'])([^"\']+)(["\'])', r'\g<1>1.12\g<3>', new_txt, count=1)
+                  if new_txt != txt:
+                      with open(bg, "w", encoding="utf-8") as f:
+                          f.write(new_txt)
+                      print("Updated version in:", bg)
           PY
 
       - name: 安装 Java 17
