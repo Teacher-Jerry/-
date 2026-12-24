@@ -1,9 +1,9 @@
-name: Build 极夜对决 v1.1 APK
+name: Build 极夜对决 v1.12 APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
 
 jobs:
   build:
@@ -12,7 +12,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Unzip project safely (UTF-8)
+      - name: 安全解压项目 (UTF-8)
         run: |
           python3 - << 'PY'
           import os, glob, zipfile
@@ -21,25 +21,24 @@ jobs:
                   print("Extracting:", z)
                   with zipfile.ZipFile(z, "r") as zf:
                       zf.extractall(".")
-          found = sorted(glob.glob("**/settings.gradle", recursive=True))
-          print("Found settings.gradle:", found)
-          if not found:
-              print("Root files:", os.listdir("."))
-              raise SystemExit(1)
+              found = sorted(glob.glob("**/settings.gradle", recursive=True))
+              if not found:
+                  print("Root files:", os.listdir("."))
+                  raise SystemExit(1)
           PY
 
-      - name: Setup Java 17
+      - name: 安装 Java 17
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Gradle
+      - name: 设置 Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.4'
 
-      - name: Prepare fixed signing keystore
+      - name: 准备固定签名密钥库
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -48,7 +47,7 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-              echo "ERROR: Missing one of KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD secrets!"
+              echo "错误: 缺少 KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD 秘密之一！"
               exit 1
             fi
             python3 - << 'PY'
@@ -61,31 +60,29 @@ jobs:
             echo "RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
             echo "RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
             echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "Using FIXED release keystore for permanent overwrite updates."
+            echo "使用固定的版本密钥库进行永久覆盖更新。"
           else
-            echo "WARNING: KEYSTORE_BASE64 secret not set, falling back to ephemeral debug keystore."
+            echo "警告: KEYSTORE_BASE64 密钥未设置，回退到临时调试密钥库。"
           fi
 
-      - name: Build Release APK
+      - name: 构建 APK
         run: |
-          PROJ_DIR="$(dirname "$(find . -maxdepth 3 -name settings.gradle | head -n 1)")"
-          echo "Building in: $PROJ_DIR"
-          cd "$PROJ_DIR"
-          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          export ANDROID_HOME="$SDK"
-          export ANDROID_SDK_ROOT="$SDK"
-          if [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
-            "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" || true
+          PROJECT_DIR=$(python3 - << 'PY'
+          import glob, os
+          found = sorted(glob.glob("**/settings.gradle", recursive=True))
+          print(os.path.dirname(found[0]) or ".")
+          PY
+          )
+          cd "$PROJECT_DIR"
+          if [ -n "$RELEASE_STORE_FILE" ]; then
+            gradle assembleRelease --no-daemon --stacktrace
+          else
+            gradle assembleDebug --no-daemon --stacktrace
           fi
-          gradle assembleRelease --no-daemon --stacktrace
 
-      - name: Cleanup keystore
-        if: always()
-        run: rm -f /tmp/jiyeduijue-release.jks
-
-      - name: Upload APK
+      - name: 上传 APK 产物
         uses: actions/upload-artifact@v4
         with:
-          name: 极夜对决_v1.1_apk
-          path: "**/app/build/outputs/apk/release/*.apk"
+          name: 极夜对决-v1.12-APK
+          path: "**/build/outputs/apk/**/*.apk"
+          if-no-files-found: error
