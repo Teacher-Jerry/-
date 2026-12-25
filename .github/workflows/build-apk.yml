@@ -1,4 +1,4 @@
-name: Build 极夜对决 v1.12 APK
+name: Build 极夜对决 v1.13 APK
 
 on:
   workflow_dispatch:
@@ -12,50 +12,68 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: 解压安卓工程并强制覆盖最新 v1.12 游戏资源
+      - name: 解压安卓工程并强制覆盖最新 v1.13 游戏资源
         run: |
           python3 - << 'PY'
           import os, glob, shutil, zipfile, re
 
-          # 1. 找到并解压老安卓工程 zip（含 settings.gradle）
-          if not glob.glob("**/settings.gradle", recursive=True):
+          # 1. 找到并解压老安卓工程 zip（兼容 settings.gradle 和 settings.gradle.kts）
+          def find_settings():
+              return sorted(
+                  glob.glob("**/settings.gradle", recursive=True)
+                  + glob.glob("**/settings.gradle.kts", recursive=True)
+              )
+
+          if not find_settings():
               for z in sorted(glob.glob("*.zip")):
                   if "APP专用包" in z:
                       continue
-                  print("Extracting Android project:", z)
+                  print("解压 Android 项目:", z)
                   with zipfile.ZipFile(z, "r") as zf:
                       zf.extractall(".")
-          found = sorted(glob.glob("**/settings.gradle", recursive=True))
+
+          found = find_settings()
           if not found:
-              print("ERROR: 未找到 settings.gradle，根目录文件：", os.listdir("."))
+              print("ERROR: 未找到 settings.gradle(.kts)，根目录文件:", os.listdir("."))
               raise SystemExit(1)
 
           proj_dir = os.path.dirname(found[0]) or "."
           print("Found Android project:", proj_dir)
 
-          # 2. 找到 v1.12 APP 专用包（找不到就报错，绝不静默打旧版！）
-          app_zips = sorted(glob.glob("**/*APP专用包*.zip", recursive=True))
+          # 2. 找到最新 APP 专用包（纯按数字版本号排序，v1.14 > v1.13 > v1.12 > v1.9）
+          app_zips = glob.glob("**/*APP专用包*.zip", recursive=True)
           if not app_zips:
-              print("ERROR: 未找到 *APP专用包*.zip！当前所有 zip：", glob.glob("**/*.zip", recursive=True))
+              print("ERROR: 未找到 *APP专用包*.zip！当前所有 zip:", glob.glob("**/*.zip", recursive=True))
               raise SystemExit(1)
-          az = app_zips[-1]
-          print("Using v1.12 game zip:", az)
 
-          stage = "/tmp/game_v112"
+          def zip_sort_key(path):
+              base = os.path.basename(path)
+              m = re.search(r'v?(\d+)\.(\d+)(?:\.(\d+))?', base)
+              ver = tuple(int(x) for x in m.groups('0')) if m else (0, 0, 0)
+              return (ver, path)
+
+          az = sorted(app_zips, key=zip_sort_key)[-1]
+          print("使用游戏压缩包:", az)
+
+          stage = "/tmp/game_v113"
           if os.path.exists(stage):
               shutil.rmtree(stage)
           with zipfile.ZipFile(az, "r") as zf:
               zf.extractall(stage)
 
-          # 3. 收集所有需要覆盖的网页目录（含老工程所有 *.html 与 MainActivity loadUrl 目标）
-          target_dirs = set()
-          for p in glob.glob(os.path.join(proj_dir, "**", "*.html"), recursive=True):
-              if "/build/" in p or "/.git/" in p:
-                  continue
-              target_dirs.add(os.path.dirname(p))
-              print("Existing HTML found:", p)
+          # 兼容 zip 内部多套一层根目录的情况
+          src_root = stage
+          if not os.path.exists(os.path.join(src_root, "index.html")):
+              hits = glob.glob(os.path.join(stage, "**", "index.html"), recursive=True)
+              if not hits:
+                  print("ERROR: 压缩包内未找到 index.html")
+                  raise SystemExit(1)
+              src_root = os.path.dirname(hits[0])
 
+          # 3. 只收集真正的安卓网页资源目录（不误覆盖无关 HTML 文件）
+          target_dirs = set()
           target_html_names = set(["index.html"])
+
           for mf in glob.glob(os.path.join(proj_dir, "**", "MainActivity.*"), recursive=True):
               try:
                   mtxt = open(mf, "r", encoding="utf-8", errors="ignore").read()
@@ -68,44 +86,73 @@ jobs:
               except Exception:
                   pass
 
+          for p in glob.glob(os.path.join(proj_dir, "**", "assets", "**", "*.html"), recursive=True):
+              norm = p.replace("\\", "/")
+              if "/build/" in norm or "/.git/" in norm:
+                  continue
+              target_dirs.add(os.path.dirname(p))
+              print("找到资产目录:", os.path.dirname(p))
+
           if not target_dirs:
               target_dirs.add(os.path.join(proj_dir, "app", "src", "main", "assets"))
 
-          # 4. 全部覆盖为 v1.12 资源，确保绝不漏掉任何一个入口
+          # 4. 全部覆盖为最新游戏资源，并清理旧 assets（防止旧 intro_frames / 旧音频残留）
+          src_assets = os.path.join(src_root, "assets")
           for web_dir in sorted(target_dirs):
               os.makedirs(web_dir, exist_ok=True)
               old_assets = os.path.join(web_dir, "assets")
               if os.path.exists(old_assets):
                   shutil.rmtree(old_assets)
-              shutil.copytree(os.path.join(stage, "assets"), old_assets)
-              for hname in target_html_names:
-                  shutil.copy2(os.path.join(stage, "index.html"), os.path.join(web_dir, hname))
+              if os.path.exists(src_assets):
+                  shutil.copytree(src_assets, old_assets)
+              for hname in sorted(target_html_names):
+                  shutil.copy2(os.path.join(src_root, "index.html"), os.path.join(web_dir, hname))
               for fn in ["manifest.webmanifest", "icon-192.png", "icon-512.png"]:
-                  src = os.path.join(stage, fn)
+                  src = os.path.join(src_root, fn)
                   if os.path.exists(src):
                       shutil.copy2(src, os.path.join(web_dir, fn))
-              print("OVERWROTE v1.12 assets ->", web_dir, "htmls:", sorted(target_html_names))
+              print("OVERWROTE assets ->", web_dir, "htmls:", sorted(target_html_names))
 
-          # 5. 更新版本号为 1.12（保留原包名以覆盖安装）
-          for bg in glob.glob(os.path.join(proj_dir, "**", "build.gradle"), recursive=True):
+          # 5. 更新版本号为 1.13（兼容 Groovy 与 Kotlin DSL，且跳过注释行）
+          gradle_files = (
+              glob.glob(os.path.join(proj_dir, "**", "build.gradle"), recursive=True)
+              + glob.glob(os.path.join(proj_dir, "**", "build.gradle.kts"), recursive=True)
+          )
+          updated = 0
+          for bg in sorted(set(gradle_files)):
               with open(bg, "r", encoding="utf-8") as f:
                   txt = f.read()
               if "versionCode" in txt and "versionName" in txt:
-                  new_txt = re.sub(r'(versionCode\s+)(\d+)', lambda m: m.group(1) + str(max(12, int(m.group(2)) + 1)), txt, count=1)
-                  new_txt = re.sub(r'(versionName\s+["\'])([^"\']+)(["\'])', r'\g<1>1.12\g<3>', new_txt, count=1)
+                  new_txt = re.sub(
+                      r'^(\s*versionCode\s*=?\s*)(\d+)',
+                      lambda m: m.group(1) + str(max(13, int(m.group(2)) + 1)),
+                      txt,
+                      count=1,
+                      flags=re.MULTILINE,
+                  )
+                  new_txt = re.sub(
+                      r'^(\s*versionName\s*=?\s*["\'])([^"\']+)(["\'])',
+                      r'\g<1>1.13\g<3>',
+                      new_txt,
+                      count=1,
+                      flags=re.MULTILINE,
+                  )
                   if new_txt != txt:
                       with open(bg, "w", encoding="utf-8") as f:
                           f.write(new_txt)
-                      print("Updated version in:", bg)
+                      updated += 1
+                      print("更新版本:", bg)
+          if updated == 0:
+              print("WARNING: 未匹配到可更新的 versionCode/versionName，请检查 build.gradle(.kts)")
           PY
 
-      - name: 安装 Java 17
+      - name: Setup Java 17
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: 设置 Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.4'
@@ -119,7 +166,7 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-              echo "错误: 缺少 KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD 秘密之一！"
+              echo "错误：缺少 KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD 密钥之一！"
               exit 1
             fi
             python3 - << 'PY'
@@ -134,14 +181,17 @@ jobs:
             echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "使用固定的版本密钥库进行永久覆盖更新。"
           else
-            echo "警告: KEYSTORE_BASE64 密钥未设置，回退到临时调试密钥库。"
+            echo "警告：KEYSTORE_BASE64 密钥未设置，回退到临时调试密钥库（将无法覆盖安装正式版 APK）。"
           fi
 
       - name: 构建 APK
         run: |
           PROJECT_DIR=$(python3 - << 'PY'
           import glob, os
-          found = sorted(glob.glob("**/settings.gradle", recursive=True))
+          found = sorted(
+              glob.glob("**/settings.gradle", recursive=True)
+              + glob.glob("**/settings.gradle.kts", recursive=True)
+          )
           print(os.path.dirname(found[0]) or ".")
           PY
           )
@@ -155,6 +205,6 @@ jobs:
       - name: 上传 APK 产物
         uses: actions/upload-artifact@v4
         with:
-          name: 极夜对决-v1.12-APK
+          name: 极夜对决-v1.13-APK
           path: "**/build/outputs/apk/**/*.apk"
           if-no-files-found: error
