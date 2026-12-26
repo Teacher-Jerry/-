@@ -125,14 +125,14 @@ jobs:
               if "versionCode" in txt and "versionName" in txt:
                   new_txt = re.sub(
                       r'^(\s*versionCode\s*=?\s*)(\d+)',
-                      lambda m: m.group(1) + str(max(14, int(m.group(2)) + 1)),
+                      lambda m: m.group(1) + str(max(15, int(m.group(2)) + 1)),
                       txt,
                       count=1,
                       flags=re.MULTILINE,
                   )
                   new_txt = re.sub(
                       r'^(\s*versionName\s*=?\s*["\'])([^"\']+)(["\'])',
-                      r'\g<1>1.135\g<3>',
+                      r'\g<1>1.136\g<3>',
                       new_txt,
                       count=1,
                       flags=re.MULTILINE,
@@ -205,6 +205,6 @@ jobs:
       - name: 上传 APK 产物
         uses: actions/upload-artifact@v4
         with:
-          name: 极夜对决-v1.135-APK
+          name: 极夜对决-v1.136-APK
           path: "**/build/outputs/apk/**/*.apk"
           if-no-files-found: error
