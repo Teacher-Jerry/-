@@ -1,4 +1,4 @@
-name: Build 极夜对决 v1.13 APK
+name: Build 极夜对决 v1.135 APK
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: 解压安卓工程并强制覆盖最新 v1.13 游戏资源
+      - name: 解压安卓工程并强制覆盖最新 v1.135 游戏资源
         run: |
           python3 - << 'PY'
           import os, glob, shutil, zipfile, re
@@ -40,7 +40,7 @@ jobs:
           proj_dir = os.path.dirname(found[0]) or "."
           print("Found Android project:", proj_dir)
 
-          # 2. 找到最新 APP 专用包（纯按数字版本号排序，v1.14 > v1.13 > v1.12 > v1.9）
+          # 2. 找到最新 APP 专用包（纯按数字版本号排序，v1.135 > v1.13 > v1.12 > v1.9）
           app_zips = glob.glob("**/*APP专用包*.zip", recursive=True)
           if not app_zips:
               print("ERROR: 未找到 *APP专用包*.zip！当前所有 zip:", glob.glob("**/*.zip", recursive=True))
@@ -55,7 +55,7 @@ jobs:
           az = sorted(app_zips, key=zip_sort_key)[-1]
           print("使用游戏压缩包:", az)
 
-          stage = "/tmp/game_v113"
+          stage = "/tmp/game_v1135"
           if os.path.exists(stage):
               shutil.rmtree(stage)
           with zipfile.ZipFile(az, "r") as zf:
@@ -113,7 +113,7 @@ jobs:
                       shutil.copy2(src, os.path.join(web_dir, fn))
               print("OVERWROTE assets ->", web_dir, "htmls:", sorted(target_html_names))
 
-          # 5. 更新版本号为 1.13（兼容 Groovy 与 Kotlin DSL，且跳过注释行）
+          # 5. 更新版本号为 1.135（兼容 Groovy 与 Kotlin DSL，且跳过注释行）
           gradle_files = (
               glob.glob(os.path.join(proj_dir, "**", "build.gradle"), recursive=True)
               + glob.glob(os.path.join(proj_dir, "**", "build.gradle.kts"), recursive=True)
@@ -125,14 +125,14 @@ jobs:
               if "versionCode" in txt and "versionName" in txt:
                   new_txt = re.sub(
                       r'^(\s*versionCode\s*=?\s*)(\d+)',
-                      lambda m: m.group(1) + str(max(13, int(m.group(2)) + 1)),
+                      lambda m: m.group(1) + str(max(14, int(m.group(2)) + 1)),
                       txt,
                       count=1,
                       flags=re.MULTILINE,
                   )
                   new_txt = re.sub(
                       r'^(\s*versionName\s*=?\s*["\'])([^"\']+)(["\'])',
-                      r'\g<1>1.13\g<3>',
+                      r'\g<1>1.135\g<3>',
                       new_txt,
                       count=1,
                       flags=re.MULTILINE,
@@ -205,6 +205,6 @@ jobs:
       - name: 上传 APK 产物
         uses: actions/upload-artifact@v4
         with:
-          name: 极夜对决-v1.13-APK
+          name: 极夜对决-v1.135-APK
           path: "**/build/outputs/apk/**/*.apk"
           if-no-files-found: error
